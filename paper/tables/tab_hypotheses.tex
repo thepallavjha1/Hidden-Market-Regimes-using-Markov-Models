@@ -1,0 +1,16 @@
+\begin{tabular}{p{0.42\textwidth}p{0.36\textwidth}l}
+\toprule
+Evidence & Estimate & Condition met \\
+\midrule
+\multicolumn{3}{l}{\textit{H1: distinguishable regimes}} \\
+(a) Bootstrap LR, one vs.\ two regimes (MSR, $B=999$) & LR = 888.52, $p$ = 0.001 & Yes \\
+(b) Next-day variance ratio, high/low (MSR) & 18.15 [2.43, 36.95] & Yes \\
+Log score MSR $-$ GARCH(1,1)-$t$ (per day) & -0.0393 [-0.0858, 0.0072], $p$ = 0.098 & -- \\
+\addlinespace
+\multicolumn{3}{l}{\textit{H2: persistence (returns-only models)}} \\
+Log score HMM $-$ GMM (per day) & 0.0488 [0.0237, 0.0739], $p$ = $<$0.001 & Yes \\
+Spells $<$ 5 days per year: HMM / GMM / K-Means & 12.5 / 55.3 / 76.5 & Yes \\
+$\Delta\ln$ VR, HMM $-$ GMM & 0.432 [-0.161, 0.907] & Yes \\
+$\Delta\ln$ VR, HMM $-$ K-Means & -0.078 [-0.748, 0.918] & Yes \\
+\bottomrule
+\end{tabular}

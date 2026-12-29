@@ -1,0 +1,104 @@
+# Every parameter of the study. Code reads values from here; no magic numbers.
+seed: 42
+
+paths:
+  raw: data/raw
+  processed: data/processed
+  results: results
+  figures: paper/figures
+  tables: paper/tables
+  numbers: paper/numbers.tex
+
+data:
+  download_start: "2014-09-01"
+  download_end: "2025-12-31"
+  study_start: "2015-01-01"
+  study_end: "2025-12-31"
+  nse_index_name: "NIFTY 50"
+  # nselib truncates long responses (about 70 rows), so each calendar year is
+  # requested in monthly pieces; see README.
+  request_chunk: month
+  pause_seconds: 2
+  max_retries: 3
+  retry_wait_seconds: [5, 15, 45]
+  yahoo_price_ticker: "^NSEI"
+  yahoo_vix_ticker: "^INDIAVIX"
+  crosscheck_tolerance: 0.001     # 0.1%
+  large_move_threshold: 0.07      # investigate |daily move| > 7%
+  rows_per_year_min: 240
+  rows_per_year_max: 252
+
+features:
+  rv_windows: [5, 20, 60]
+  annualisation: 252
+  drawdown_window: 60
+  turnover_window: 20
+
+rolling:
+  train_years: 4
+  first_test: "2019Q1"
+  last_test: "2025Q4"
+  # alternatives used only in robustness
+  short_train_years: 3
+
+stage1:
+  k_candidates: [2, 3]
+  min_regime_share: 0.05
+  min_avg_duration: 5
+  fallback_k: 2
+  n_starts: 20
+  em_max_iter: 500
+  em_tol: 1.0e-6
+  return_scale: 100.0             # returns multiplied by this for fitting
+  short_spell_days: 5
+  degenerate_min_share: 0.01      # a state with < 1% of training days is logged as degenerate
+
+h1:
+  lr_bootstrap_reps: 999
+  lr_checkpoint_every: 50         # save bootstrap progress after every 50 replications (no effect on results)
+
+bootstrap:
+  reps: 2000
+  block_length: 21
+
+alpha: 0.05
+
+stage2:
+  prob_threshold: 0.5
+  horizon: 5
+  robustness_horizons: [10, 20]
+  inner_folds: 3
+  min_positives: 10
+  logistic_C: [0.01, 0.1, 1, 10]
+  xgb_grid:
+    max_depth: [2, 3]
+    learning_rate: [0.03, 0.1]
+    n_estimators: [100, 300]
+    min_child_weight: [5, 20]
+  xgb_fixed:
+    subsample: 0.8
+    colsample_bytree: 0.8
+  features_F0: [r, abs_r, rv5, rv20, rv60, drawdown, p_high]
+  features_F1_extra: [vix, vix_change, turnover_dev]
+  benchmark_rv_features: [rv5, rv20, rv60]
+  calibration_bins: 10
+
+reference:
+  # model-free episode reference (retrospective only), Section 6.2 of the paper
+  centred_rv_window: 21
+  percentile: 0.80
+
+robustness:
+  model_free_percentile: 0.80     # RV5 above 80th pct of training window
+  min_duration: 3                 # entry counts only if high-vol lasts >= 3 days
+  subperiods:
+    pre_2020: ["2019-01-01", "2019-12-31"]
+    during_2020: ["2020-01-01", "2020-12-31"]
+    post_2020: ["2021-01-01", "2025-12-31"]
+  exclude_year: 2020
+
+# parallel workers for rolling fits and bootstraps; lower this if memory is short
+n_jobs: 2
+
+reporting:
+  min_bin_count: 10               # reliability-diagram bins with fewer days are not plotted (presentation only)

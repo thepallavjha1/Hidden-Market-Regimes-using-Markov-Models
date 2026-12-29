@@ -1,0 +1,947 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[round,authoryear]{natbib}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\graphicspath{{figures/}}
+
+\input{numbers.tex}
+
+\title{\textbf{Detecting Hidden Financial Market Regimes:}\\
+\textbf{A Comparative Study of Markov Switching Models,}\\
+\textbf{Hidden Markov Models, and Machine Learning}\\
+\textbf{in the Indian Equity Market}}
+\author{Pallav Jha\\[2pt]
+\small IIT Madras, Chennai, India\\[2pt]
+\small\texttt{22f3002817@ds.study.iitm.ac.in}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent This study examined whether daily NIFTY~50 returns from \SampleStart{} to \SampleEnd{}
+(\NDays{} trading days) can be described by a small number of latent regimes, and whether entry into
+the high-volatility regime can be forecast. Markov Switching Regression (MSR) and Hidden Markov Models
+(HMMs) were compared with K-Means and Gaussian Mixture Models (GMMs) in \NBlocks{} rolling windows,
+using filtered state probabilities only, with $K=\K$ regimes chosen in the first window.
+H1 (distinguishable regimes) was \HOneVerdict: the bootstrap likelihood ratio test of one against two
+regimes gave LR $=\HOneLR$ ($p\HOneLRp$), and the out-of-sample ratio of next-day return variance after
+high- and low-volatility days was \HOneVR{} (95\% CI \HOneVRlo{} to \HOneVRhi). However, \MSRGarchWinner{}
+gave the higher predictive log score than the \MSRGarchLoser{} (\MSRGarchSig, $p\MSRGarchp$), so the regimes
+are best read as a discrete summary of continuous volatility. H2 (Markov models capture persistence better)
+was \HTwoVerdict: the returns-only HMM's mean log predictive score exceeded the GMM's by \HTwoLS{} per day
+(95\% CI \HTwoLSlo{} to \HTwoLShi, $p\HTwoLSp$), but this held in only \RobHTwoSame{} of \RobHTwoTotal{}
+robustness checks. H3 (India VIX and turnover improve transition forecasts) was \HThreeVerdict: adding the
+indicators changed the Brier score by \HThreeLogitDiff{} for logistic regression (Holm $p\HThreeLogitpHolm$)
+and \HThreeXGBDiff{} for XGBoost (Holm $p\HThreeXGBpHolm$). The test period contained only \NEntries{}
+separate entries into the high-volatility regime, which limits the power of this test, and the H3 verdict
+changed in \RobHThreeNDiff{} of \RobHThreeTotal{} robustness checks.
+\end{abstract}
+
+\noindent\textbf{Keywords:} financial market regime detection; Markov switching models; Hidden Markov
+Models; machine learning; volatility forecasting; Indian equity markets.
+
+\section{Introduction}
+
+Equity markets do not behave the same way at all times. Long stretches of low volatility give way,
+sometimes within days, to stretches of large price movements and heavy losses. Daily returns accordingly
+show volatility clustering and fat tails \citep{cont2001}, which a single stable distribution cannot
+reproduce. A risk model calibrated in one environment can therefore misstate risk in the next.
+
+Regime models address this by treating the market as moving between a small number of states, each with
+its own return distribution. The states are not observed; they are inferred from market data.
+\citet{ang2012} survey the evidence that regimes identified in this way differ in mean, volatility and
+correlation, and that they tend to persist once entered.
+
+Two questions follow, and they are often conflated. The first is \emph{identification}: which state is the
+market in today? The second is \emph{forecasting}: will the state change over the coming days? A model can
+date past periods of stress accurately and still give no warning of the next one. The gap is easily
+hidden, because retrospective state estimates use the whole sample, including observations that come
+after the date being classified. Part of their apparent accuracy is hindsight.
+
+India is a useful setting in which to study both questions. The NIFTY~50 is a liquid benchmark, it has a
+matching option-implied volatility index (India VIX), and the period from 2015 to 2025 contains both calm
+phases and the COVID-19 shock of 2020. The Indian studies reviewed in Section~\ref{sec:lit} mostly estimate
+one family of regime model and concentrate on identification.
+
+This study makes three contributions.
+\begin{enumerate}[label=(\roman*)]
+\item It compares temporal and static regime models under controlled conditions. The Hidden Markov Model
+and the Gaussian mixture receive the same features and use the same state distributions, so any
+difference between them is attributable to the Markov dependence.
+\item It treats identification and forecasting as separate tasks, with separate targets, information sets
+and metrics, and uses only information available on the prediction date.
+\item It tests whether India VIX and turnover improve transition forecasts beyond price history, using
+benchmarks that include the forecast implied by the regime model itself.
+\end{enumerate}
+
+The data, models, tests and decision rules were specified before estimation, so that conclusions could not
+be shaped by specification choices made after the results were known. Section~\ref{sec:lit} reviews the
+literature. Section~\ref{sec:hyp} states the research question and hypotheses. Sections~\ref{sec:data}
+and~\ref{sec:method} describe the data and methodology, and Section~\ref{sec:eval} the evaluation.
+Sections~\ref{sec:results} and~\ref{sec:discussion} report and discuss the results, and
+Sections~\ref{sec:contrib} to~\ref{sec:conclusion} set out the contributions, limitations and conclusions.
+
+\section{Literature Review}\label{sec:lit}
+
+\subsection{Markov switching and Hidden Markov Models}
+
+\citet{hamilton1989} introduced the regime-switching framework in which the parameters of a time series
+depend on an unobserved state that follows a Markov chain. Hidden Markov Models (HMMs), set out in the
+tutorial of \citet{rabiner1989}, share this structure: a hidden chain governs transitions, and each state
+generates observations from its own distribution. The two literatures use different vocabulary for closely
+related models, a point that matters for the comparison in Section~\ref{sec:models}.
+
+For daily stock returns, \citet{ryden1998} show that an HMM reproduces most of the stylised facts of the
+S\&P~500 series, but that its parameter estimates can vary considerably from one subsample to another.
+Stability therefore has to be examined rather than assumed. \citet{bulla2006} point to a further
+restriction: the standard HMM forces regime durations to be geometrically distributed, which semi-Markov
+extensions relax.
+
+Establishing that regimes exist at all is not straightforward. Under the null hypothesis of a single state
+the transition probabilities are unidentified, so the likelihood ratio statistic does not follow its usual
+distribution \citep{hansen1992}. Applying a corrected test to U.S.\ output, Hansen found support for a model
+whose states arrive independently over time rather than following an unrestricted Markov process.
+Persistence is thus a testable claim, not a property that follows from fitting a Markov model.
+
+\subsection{Static clustering}
+
+K-Means \citep{macqueen1967} and Gaussian Mixture Models (GMMs), usually estimated with the EM algorithm
+of \citet{dempster1977}, group observations by statistical similarity and ignore their order in time.
+They are natural benchmarks, since they show how much of a regime structure can be recovered without any
+temporal modelling. Markov dependence does not guarantee better behaviour, however. \citet{nystrup2020}
+show that a misspecified HMM can switch between states unrealistically often, and propose penalising jumps
+to restore persistence.
+
+\subsection{Machine learning for regime forecasting}
+
+Gradient boosting \citep{friedman2001}, in the XGBoost implementation of \citet{chen2016}, captures
+nonlinear effects and interactions among predictors. Recent work combines it with regime models in two
+steps. \citet{shu2025} obtain regime labels from an unsupervised jump model and then train a boosted-tree
+classifier to predict them for a range of asset classes. \citet{gupta2025} combine an HMM with tree
+ensembles through a voting classifier for U.S.\ equity funds. Both show that labelling and prediction can
+be handled as distinct problems.
+
+\subsection{Evidence for India}
+
+\citet{ahmad2011} fit a two-state Markov switching autoregression to the Indian market and find a highly
+persistent bull state, with bear phases around the 2008 and 2010 crises. \citet{chaudhuri2015} model weekly
+prices and trading volume with a two-regime vector error correction model, which performs well against
+linear and other nonlinear alternatives. \citet{naik2021} estimate Indian stock volatility with
+regime-switching GARCH and threshold models. Most recently, \citet{badge2025} applies EGARCH and a
+three-state HMM to daily SENSEX returns from 2015 to 2025. On the predictive side, \citet{kumar2012} and
+\citet{shaikh2014} report that India VIX carries information about future realised volatility.
+
+\subsection{Research gap}
+
+Three gaps emerge from this literature. First, the Indian studies above do not compare Markov-based models
+with static clustering on a common feature set, so the value of modelling temporal dependence remains
+unmeasured. Second, they concentrate on identification or volatility estimation, and transitions are not
+evaluated as out-of-sample forecasts with false alarms and lead times. Third, although India VIX is known
+to help predict the \emph{level} of volatility, it is unclear whether it helps predict \emph{entry into} a
+high-volatility regime once price history has been taken into account.
+
+\section{Research Question and Hypotheses}\label{sec:hyp}
+
+The study addresses one primary question:
+\begin{quote}
+\itshape Can statistical and machine-learning models identify latent financial market regimes and reliably
+predict transitions between different return and volatility environments in the Indian equity market?
+\end{quote}
+It is examined through three hypotheses:
+\begin{description}[leftmargin=2.2em,labelwidth=1.8em]
+\item[H1] Indian equity markets exhibit statistically distinguishable latent regimes.
+\item[H2] Markov-based models capture regime persistence better than static clustering methods.
+\item[H3] Market indicators improve the prediction of future regime transitions.
+\end{description}
+H1 asks whether regimes exist, H2 whether their ordering in time carries information, and H3 whether
+changes between them can be anticipated. If H1 fails, H2 and H3 lose their economic interpretation. H2 and
+H3 are independent of each other: regimes may be persistent and still unpredictable. The stability of all
+three findings across subperiods is examined as part of the robustness analysis
+(Section~\ref{sec:robust}).
+
+The corresponding objectives are to (i) estimate latent regimes in NIFTY~50 returns and characterise their
+volatility, frequency and duration; (ii) measure the gain from modelling temporal dependence against static
+benchmarks; (iii) forecast entry into the high-volatility regime with and without market indicators; and
+(iv) assess whether the resulting signals are timely and reliable enough for risk monitoring.
+
+\section{Data and Features}\label{sec:data}
+
+\subsection{Data}
+
+The dataset consists of daily observations from \SampleStart{} to \SampleEnd{}, \NDays{} trading days.
+Table~\ref{tab:vars} lists the variables. NIFTY~50 prices and turnover were obtained from the \NiftySource{}
+and India VIX from the \VixSource{} (downloaded on \DownloadDate). Prices from September to December 2014
+were used only to initialise the rolling features.
+
+\begin{table}[ht]
+\centering
+\caption{Variables, construction and role in the analysis}\label{tab:vars}
+\small
+\begin{tabular}{p{0.26\textwidth}p{0.34\textwidth}p{0.3\textwidth}}
+\toprule
+\textbf{Variable} & \textbf{Construction} & \textbf{Role}\\
+\midrule
+Daily log return, $r_t$ & Equation~\eqref{eq:ret} & Identification; price history\\
+Realised volatility, $\mathrm{RV}^{(n)}_t$ & Equation~\eqref{eq:rv}, $n=5,20,60$ days & Identification ($n=5$); price history\\
+Absolute return, $|r_t|$ & From $r_t$ & Identification check; price history\\
+Rolling drawdown & Close relative to 60-day high, minus one & Price history\\
+India VIX & Closing level and daily change & Market indicator\\
+Turnover & Log deviation from its 20-day average & Market indicator\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Feature construction}
+
+Let $P_t$ be the NIFTY~50 closing price on trading day $t$. The daily log return is
+\begin{equation}\label{eq:ret}
+r_t = \ln\!\left(\frac{P_t}{P_{t-1}}\right),
+\end{equation}
+and annualised realised volatility over the last $n$ trading days is
+\begin{equation}\label{eq:rv}
+\mathrm{RV}^{(n)}_t = \sqrt{\frac{252}{n}\sum_{i=0}^{n-1} r_{t-i}^2}.
+\end{equation}
+Here ``realised volatility'' refers to a rolling measure built from daily returns, not from intraday data.
+
+\subsection{Preprocessing and timing}
+
+Series were aligned on the NSE trading calendar. Missing values, inconsistent timestamps and special trading
+sessions were checked individually: \NSpecialSessions{} weekend sessions were found and kept, NSE closes
+differed from Yahoo Finance by more than 0.1\% on \NYahooDiff{} days, and \NLargeMoves{} daily moves above
+7\% were examined and retained as genuine. Prices were never forward-filled; India VIX was missing on
+\NVixGap{} days, which were dropped from Stage~2 only. Extreme returns were kept unless they were data
+errors, because they are part of the phenomenon under study. Every feature dated $t$ is known after the
+close on day $t$ and is used only for events from day $t+1$ onward. Scaling parameters were computed inside
+each training window.
+
+\section{Methodology}\label{sec:method}
+
+\subsection{Overview}
+
+The analysis has two stages, shown in Figure~\ref{fig:design}. Stage~1 estimates latent regimes from
+price-based features and tests H1 and H2. Stage~2 uses the Stage~1 regimes to define a future event,
+forecasts that event, and tests H3. India VIX and turnover are deliberately excluded from Stage~1. If they
+helped to define the regimes, their ability to predict regime changes in Stage~2 would be partly circular.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small, box/.style={draw, rounded corners=1pt, align=center, minimum width=5.4cm,
+  minimum height=0.9cm, inner sep=3pt}, head/.style={box, fill=black!8, font=\small\bfseries},
+  arr/.style={-{Latex[length=2mm]}}]
+\node[box, minimum width=8cm] (top) {Daily NIFTY 50 prices, India VIX and turnover\\(all features known at the close of day $t$)};
+\node[head, below left=0.8cm and -1.6cm of top] (s1) {Stage 1: Regime identification};
+\node[head, below right=0.8cm and -1.6cm of top] (s2) {Stage 2: Transition forecasting};
+\node[box, below=0.45cm of s1] (a1) {Price-based features only;\\MSR, HMM, GMM and K-Means};
+\node[box, below=0.45cm of s2] (a2) {Price history, with and without\\India VIX and turnover};
+\node[box, below=0.45cm of a1] (b1) {States ordered by volatility;\\filtered probabilities};
+\node[box, below=0.45cm of a2] (b2) {Benchmarks, logistic regression\\and XGBoost};
+\node[box, below=0.45cm of b1] (c1) {Tests of H1 and H2};
+\node[box, below=0.45cm of b2] (c2) {Test of H3};
+\draw (top.south) -- ++(0,-0.35) coordinate (m);
+\draw[arr] (m) -| (s1.north);
+\draw[arr] (m) -| (s2.north);
+\draw[arr] (s1) -- (a1); \draw[arr] (a1) -- (b1); \draw[arr] (b1) -- (c1);
+\draw[arr] (s2) -- (a2); \draw[arr] (a2) -- (b2); \draw[arr] (b2) -- (c2);
+\draw[arr] (b1) -- node[above, font=\scriptsize] {target} (b2);
+\end{tikzpicture}
+\caption{Two-stage research design. Stage~1 supplies the regime labels that define the Stage~2 forecasting
+target. MSR: Markov Switching Regression; HMM: Hidden Markov Model; GMM: Gaussian Mixture Model.}
+\label{fig:design}
+\end{figure}
+
+\subsection{Regime identification models}\label{sec:models}
+
+Let $S_t\in\{1,\dots,K\}$ be the latent regime on day $t$. In the Markov-based models it follows a
+first-order Markov chain with transition probabilities
+\begin{equation}\label{eq:trans}
+p_{ij} = \Pr(S_{t+1}=j \mid S_t=i), \qquad \sum_{j=1}^{K} p_{ij} = 1,
+\end{equation}
+collected in the matrix $\mathbf{P}$. A regime with staying probability $p_{jj}$ has an expected duration of
+$1/(1-p_{jj})$ days, which gives persistence a direct interpretation.
+
+\paragraph{Markov Switching Regression (MSR).} Returns have a state-dependent mean and volatility:
+\begin{equation}\label{eq:msr}
+r_t = \mu_{S_t} + \phi\, r_{t-1} + \sigma_{S_t}\varepsilon_t, \qquad \varepsilon_t\sim\mathcal{N}(0,1).
+\end{equation}
+
+\paragraph{Hidden Markov Model (HMM).} A feature vector $\mathbf{x}_t$ is drawn from a state-specific
+Gaussian distribution:
+\begin{equation}\label{eq:hmm}
+\mathbf{x}_t \mid S_t=j \sim \mathcal{N}(\mathbf{m}_j, \bm{\Sigma}_j), \qquad
+\mathbf{x}_t = \bigl(r_t,\ \ln \mathrm{RV}^{(5)}_t\bigr)^{\top}.
+\end{equation}
+With $\phi=0$, the MSR in \eqref{eq:msr} is itself a Gaussian HMM fitted to returns alone. The two models
+should therefore not be read as rival mechanisms. Their comparison shows what is gained by adding a
+volatility feature to the returns.
+
+\paragraph{Static benchmarks.} The GMM uses the same Gaussian components as the HMM but draws the state
+independently each day with probability $\pi_j$. It is the special case of the HMM in which every row of
+$\mathbf{P}$ is identical,
+\begin{equation}\label{eq:gmm}
+p_{ij} = \pi_j \quad\text{for all } i,
+\end{equation}
+so the HMM--GMM comparison isolates the effect of temporal dependence. K-Means assigns each standardised
+observation to the nearest cluster centre and provides a benchmark without distributional assumptions.
+
+\paragraph{Single-regime benchmark.} A GARCH(1,1) model with Student-$t$ innovations \citep{bollerslev1987}
+produces volatility clustering and fat tails without discrete regimes. It shows whether regimes are needed
+to describe the data, or only one way of approximating continuously varying volatility.
+Table~\ref{tab:models} summarises the models.
+
+\paragraph{Overlapping windows.} Consecutive values of $\mathrm{RV}^{(5)}_t$ share four of their five
+returns, so any model that uses them will show some persistence mechanically. H2 is therefore decided on a
+returns-only specification, in which no overlap exists. K-Means, which would split raw returns by sign,
+receives $|r_t|$ in this specification.
+
+\begin{table}[ht]
+\centering
+\caption{Models compared in Stage 1}\label{tab:models}
+\small
+\begin{tabular}{llll}
+\toprule
+\textbf{Model} & \textbf{Input} & \textbf{Temporal dependence} & \textbf{Purpose}\\
+\midrule
+Markov Switching Regression & $r_t$ & Markov & Regimes in returns\\
+Hidden Markov Model & $\mathbf{x}_t$ & Markov & Regimes in returns and volatility\\
+Gaussian Mixture Model & $\mathbf{x}_t$ & None & HMM without persistence\\
+K-Means & $\mathbf{x}_t$ & None & Distance-based benchmark\\
+GARCH(1,1)-$t$ & $r_t$ & Continuous volatility & Alternative to discrete regimes\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Real-time state inference}
+
+The probability of each regime on day $t$, given data up to day $t$, is obtained from the recursion
+\begin{equation}\label{eq:filter}
+\xi_t(j) \equiv \Pr(S_t=j\mid \mathbf{x}_{1:t}) =
+\frac{f_j(\mathbf{x}_t)\sum_i p_{ij}\,\xi_{t-1}(i)}{\sum_k f_k(\mathbf{x}_t)\sum_i p_{ik}\,\xi_{t-1}(i)},
+\end{equation}
+where $f_j$ is the density of regime $j$ (for the MSR, conditional on $r_{t-1}$). These \emph{filtered}
+probabilities were computed in log space and used for all real-time classification and forecasting.
+\emph{Smoothed} probabilities \citep{kim1994}, which condition on the full sample, were not used for any
+result.
+
+\subsection{Estimation, number of regimes and labelling}
+
+The Markov models and the GMM were estimated by maximum likelihood with the EM algorithm from 20 random
+starts, keeping the start with the highest likelihood, since the likelihood can have several local maxima.
+Specifications with $K=2$ and $K=3$ were considered. The choice was made in the first training window, using
+the Bayesian Information Criterion of the bivariate HMM together with two interpretability conditions:
+each regime must cover at least 5\% of days and last at least five days on average. $K$ was then held
+fixed, so that the forecasting target keeps the same meaning throughout. Information criteria were compared
+only between models fitted to the same observations. They were not used to rank the MSR against the
+bivariate HMM, or to rank K-Means, which has no likelihood.
+
+State numbers returned by an estimation routine are arbitrary and can change between windows. After each
+estimation, regimes were therefore reordered by volatility, and regime $K$ always denotes the
+high-volatility regime. Regimes are described by their estimated properties; terms such as ``bull'' and
+``bear'' are not imposed in advance.
+
+\subsection{Transition forecasting}
+
+\paragraph{Target.} Let $H_t=\mathbf{1}\{\xi_t(K)>0.5\}$ indicate that the HMM places the market in the
+high-volatility regime on day $t$. For days on which the market is not already in that regime ($H_t=0$),
+the target is entry within the next $h$ trading days:
+\begin{equation}\label{eq:target}
+y^{(h)}_t = \mathbf{1}\Bigl\{\max_{1\le k\le h} H_{t+k}=1\Bigr\}, \qquad t\in\{t: H_t=0\}.
+\end{equation}
+The primary horizon is $h=5$. Excluding days already in the high-volatility regime matters: with persistent
+regimes, a model that merely reports the current state would otherwise appear to forecast well.
+
+\paragraph{Benchmarks.} Three benchmarks were used: the event frequency in the training window; a logistic
+regression on realised volatility alone; and the forecast implied by the HMM. If $\tilde{\bm{\xi}}_t$
+denotes the filtered probabilities of the other $K-1$ regimes, rescaled to sum to one, and $\mathbf{P}_L$ the
+block of $\mathbf{P}$ covering transitions among them, the HMM-implied probability of entry is
+\begin{equation}\label{eq:implied}
+\hat{q}^{(h)}_t = 1 - \tilde{\bm{\xi}}_t^{\top}\,\mathbf{P}_L^{h}\,\mathbf{1}.
+\end{equation}
+A machine-learning model that cannot improve on \eqref{eq:implied} adds nothing to the regime model that
+produced its labels.
+
+\paragraph{Forecasting models.} Logistic regression and XGBoost \citep{chen2016} were each trained on two
+nested feature sets:
+\begin{itemize}
+\item $\mathcal{F}_0$, price history: returns, absolute returns, realised volatility (5, 20 and 60 days),
+drawdown and the filtered regime probability;
+\item $\mathcal{F}_1$, price history plus market indicators: $\mathcal{F}_0$ with the level and change of
+India VIX and with turnover.
+\end{itemize}
+H3 is tested by comparing $\mathcal{F}_1$ with $\mathcal{F}_0$ within the same learner, which separates the
+value of the indicators from the value of a more flexible algorithm. Models were trained on log loss without
+class reweighting, because reweighting distorts predicted probabilities.
+
+\subsection{Validation}
+
+Random train--test splits would place future observations in the training data and were not used. Instead,
+each model was trained on the preceding four years and evaluated on the following calendar quarter, after
+which the window moved forward by one quarter (Figure~\ref{fig:rolling}). The first test quarter was 2019Q1
+and the last 2025Q4, giving \NBlocks{} test blocks. Within each step, scaling, model fitting,
+hyperparameter selection and the alarm threshold used training data only, with hyperparameters chosen on
+three time-ordered inner folds.
+
+One further source of leakage has to be closed. The label $y^{(h)}_t$ depends on the $h$ days after $t$, so
+the last $h$ training labels would reveal outcomes inside the test block. These observations were removed
+from training, following the purging principle of \citet{lopezdeprado2018}, and the same purge was applied
+between inner folds.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small, x=1cm, y=0.6cm]
+\foreach \i/\s in {1/0,2/1,3/2} {
+  \node[anchor=east] at (-0.2,-\i) {Step \i};
+  \fill[black!18] (\s,-\i-0.3) rectangle (\s+5.5,-\i+0.3);
+  \draw[densely dotted] (\s+5.5,-\i-0.3) rectangle (\s+5.9,-\i+0.3);
+  \fill[black!70] (\s+5.9,-\i-0.3) rectangle (\s+7,-\i+0.3);
+}
+\node at (2.75,-1) {Training window (four years)};
+\draw[-{Latex[length=2mm]}] (0,-4) -- (9.5,-4) node[right] {Time};
+\fill[black!18] (0.5,-5.1) rectangle (0.9,-4.8); \node[anchor=west] at (1,-4.95) {Training};
+\draw[densely dotted] (3.3,-5.1) rectangle (3.7,-4.8); \node[anchor=west] at (3.8,-4.95) {Purged ($h$ days)};
+\fill[black!70] (6.6,-5.1) rectangle (7,-4.8); \node[anchor=west] at (7.1,-4.95) {Test (one quarter)};
+\end{tikzpicture}
+\caption{Rolling-window validation with a purged gap between training and test data (not to scale).}
+\label{fig:rolling}
+\end{figure}
+
+\section{Evaluation}\label{sec:eval}
+
+\subsection{Hypothesis tests}
+
+Table~\ref{tab:rules} links each hypothesis to its evidence and decision rule. All tests use a 5\%
+significance level.
+
+\begin{table}[ht]
+\centering
+\caption{Hypotheses, evidence and decision rules}\label{tab:rules}
+\small
+\begin{tabular}{p{0.05\textwidth}p{0.44\textwidth}p{0.42\textwidth}}
+\toprule
+ & \textbf{Evidence} & \textbf{Supported if}\\
+\midrule
+H1 & (a) Bootstrap likelihood ratio test of one regime against two in the MSR; (b) out-of-sample ratio of
+next-day return variance after days assigned to the high- and low-volatility regimes by the same model &
+(a) rejects a single regime, and the confidence interval of (b) lies entirely above one\\
+\addlinespace
+H2 & Out-of-sample predictive log score of the HMM minus that of the GMM, returns-only specification,
+equation~\eqref{eq:ls} & The difference is positive and significant, and the HMM also shows fewer short
+spells than the GMM and K-Means without weaker separation\\
+\addlinespace
+H3 & Difference in Brier score between $\mathcal{F}_0$ and $\mathcal{F}_1$ at $h=5$, for logistic regression
+and XGBoost & Adding the indicators lowers the Brier score significantly for at least one learner after
+Holm correction\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{H1.} Because the likelihood ratio statistic is non-standard here \citep{hansen1992}, its null
+distribution was obtained by parametric bootstrap \citep{mclachlan1987}, with \HOneLRB{} samples simulated
+from the fitted one-regime model and $p=(1+\#\{\mathrm{LR}^*\ge \mathrm{LR}\})/(B+1)$. Rejection alone is
+weak evidence, since fat tails can also favour a second state. The out-of-sample criterion adds a stricter
+requirement: the regime assigned on day $t$ must separate the volatility of returns on day $t+1$, which
+played no part in the assignment. Predictive log scores were also compared with GARCH(1,1)-$t$. If GARCH
+performs better, the regimes are interpreted as a discrete summary of continuous volatility rather than as
+evidence of separate market states.
+
+\paragraph{H2.} The gain from temporal dependence is the average difference in one-step-ahead log
+predictive density over the $N$ test days:
+\begin{equation}\label{eq:ls}
+\Delta_{\mathrm{LS}} = \frac{1}{N}\sum_t \Bigl[\ln \hat f_{\mathrm{HMM}}(r_{t+1}\mid r_{1:t}) -
+\ln \hat f_{\mathrm{GMM}}(r_{t+1})\Bigr].
+\end{equation}
+Persistence is not rewarded for its own sake, because a model that never switches is perfectly persistent
+and useless. It is therefore read jointly with separation: spells shorter than five days are counted as
+short, and the next-day variance ratio defined for H1 must not deteriorate.
+
+\paragraph{H3.} The Brier score \citep{brier1950} of the predicted probabilities $\hat p_t$ is
+\begin{equation}\label{eq:brier}
+\mathrm{BS} = \frac{1}{N}\sum_t \bigl(\hat p_t - y^{(h)}_t\bigr)^2.
+\end{equation}
+Because the feature sets are nested, the usual normal approximation for the \citet{diebold1995} test can
+fail when the estimation window expands. The test of \citet{giacomini2006} remains valid for nested models
+estimated on a rolling window of fixed length, which is the main reason for the validation scheme adopted
+here. The same test is applied to \eqref{eq:ls}. Autocorrelation-robust (Newey--West) standard errors
+account for overlapping horizons, with at least $h-1$ lags for H3, and confidence intervals for the other
+metrics use a moving-block bootstrap \citep{kunsch1989} with 2,000 replications and blocks of 21 days.
+
+\subsection{Descriptive measures of regimes}
+
+For every model the study reports the mean and volatility of returns in each regime, the share of days and
+average spell length, the transition matrix, and the number of switches per year. Stability across
+re-estimations is measured by the adjusted Rand index \citep{hubert1985} between the labels that successive
+windows assign to the same dates. Detection delay is the number of days between the start of a
+high-volatility episode and its first real-time detection. So that no model is scored against its own
+output, episode start dates are set by a model-free rule: 21-day centred realised volatility rising above
+the 80th percentile of the full sample. This rule uses future data and serves only as a retrospective
+reference.
+
+\subsection{Forecast performance}
+
+Entries into the high-volatility regime are rare, so overall accuracy is uninformative and ROC-AUC can look
+favourable even when most alarms are false. The area under the precision--recall curve is therefore the main
+measure of ranking ability \citep{saito2015}, with ROC-AUC reported for comparability. The Brier score and
+reliability diagrams assess probability accuracy and calibration.
+
+For practical use, an alarm is raised when $\hat p_t$ exceeds a threshold chosen to maximise the F1-score
+within the training window. Precision, recall, F1-score and false-alarm rate (the share of non-event days
+on which an alarm is raised) are then computed at that threshold, together with the average lead time
+between the first alarm in the $h$ days before an entry and the entry itself.
+
+\subsection{Robustness}\label{sec:robust}
+
+The conclusions were re-examined under:
+\begin{itemize}
+\item the alternative number of regimes, and Student-$t$ state distributions;
+\item forecast horizons of 10 and 20 days;
+\item three-year and expanding estimation windows;
+\item a model-free target, in which $H_t=1$ when $\mathrm{RV}^{(5)}_t$ exceeds the 80th percentile of its
+training-window distribution;
+\item a minimum-duration rule, under which an entry counts only if the high-volatility regime lasts at least
+three days, with the purge lengthened to match;
+\item subperiods before, during and after the 2020 market shock, and the full sample excluding 2020.
+\end{itemize}
+The last check is important because one extreme episode could drive both the estimated high-volatility
+regime and the measured forecast gains.
+
+\section{Results}\label{sec:results}
+
+\subsection{Data}
+
+Table~\ref{tab:desc} reports descriptive statistics for the study sample. Daily returns had skewness
+\RetSkew{} and kurtosis \RetKurt, and the Ljung--Box statistics for squared returns indicate volatility
+clustering. Figure~\ref{fig:data} shows the index, its daily returns and India VIX.
+
+\begin{table}[ht]
+\centering
+\caption{Descriptive statistics, \SampleStart{} to \SampleEnd. Kurt.\ is raw kurtosis; JB is the
+Jarque--Bera statistic.}\label{tab:desc}
+\small
+\input{tables/tab_descriptive.tex}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{fig_data.pdf}
+\caption{NIFTY 50 closing level, daily log returns and India VIX.}\label{fig:data}
+\end{figure}
+
+\subsection{Number of regimes and regime characteristics}
+
+In the first training window the BIC of the bivariate HMM was \BICKTwo{} for $K=2$ and \BICKThree{} for
+$K=3$; the interpretability conditions for $K=3$ were \KThreePasses. The study therefore used $K=\K$ for
+all models and windows. Across the \NBlocks{} blocks, \NFailedStarts{} random starts failed,
+\NNotConverged{} did not converge, and \NDegenerate{} model--block fits had a regime covering fewer than 1\%
+of training days. Table~\ref{tab:regimes} describes the regimes assigned in real time over the \NTestDays{}
+test days; Figures~\ref{fig:regimes} to~\ref{fig:dist} show them over time and their return distributions.
+
+\begin{table}[ht]
+\centering
+\caption{Regime characteristics by model over the test period (real-time labels). Regime \K{} is the
+high-volatility regime.}\label{tab:regimes}
+\small
+\input{tables/tab_regimes.tex}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{fig_regimes.pdf}
+\caption{NIFTY 50 with real-time high-volatility periods of the bivariate HMM shaded (top) and the filtered
+probability of the high-volatility regime (bottom).}\label{fig:regimes}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{fig_strips.pdf}
+\caption{Real-time regime labels of the bivariate HMM, GMM and K-Means over the test period.}
+\label{fig:strips}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.6\textwidth]{fig_dist.pdf}
+\caption{Distribution of daily returns by real-time HMM regime, test period.}\label{fig:dist}
+\end{figure}
+
+The mean adjusted Rand index between successive windows was \ARIMsr{} for the MSR, \ARIHmm{} for the HMM,
+\ARIGmm{} for the GMM and \ARIKm{} for K-Means. Against the \NRefEpisodes{} model-free reference episodes in
+the test period, the median detection delay was \DelayMsr{} days for the MSR (\MissedMsr{} missed),
+\DelayHmm{} for the HMM (\MissedHmm{} missed), \DelayGmm{} for the GMM (\MissedGmm{} missed) and \DelayKm{}
+for K-Means (\MissedKm{} missed). The reference is retrospective: its centred window uses the
+\RefHalfWindow{} days after each date, so a reference episode can begin up to \RefHalfWindow{} days before
+the volatility rise is visible in the data. Delays of this size therefore largely reflect the construction
+of the reference rather than slow detection.
+
+\subsection{H1: distinguishable regimes}
+
+Table~\ref{tab:hyp} reports the tests. The bootstrap likelihood ratio statistic was \HOneLR{} with
+$p\HOneLRp$ (\HOneLRB{} replications, \HOneLRFailed{} failed fits). The out-of-sample next-day variance
+ratio of the MSR was \HOneVR{} (95\% CI \HOneVRlo{} to \HOneVRhi), based on \HOneNHigh{} days after a
+high-volatility label and \HOneNLow{} after a low-volatility label. Both conditions were met, so H1 is
+\textbf{\HOneVerdict}. The mean predictive log score of the MSR minus GARCH(1,1)-$t$ was \MSRGarchDiff{} per
+day (95\% CI \MSRGarchlo{} to \MSRGarchhi, $p\MSRGarchp$): \MSRGarchWinner{} scored higher than the
+\MSRGarchLoser, and the difference was \MSRGarchSig{} at the 5\% level.
+
+\begin{table}[ht]
+\centering
+\caption{Tests of H1 and H2. Brackets give 95\% confidence intervals (HAC for log-score differences,
+moving-block bootstrap otherwise).}\label{tab:hyp}
+\small
+\input{tables/tab_hypotheses.tex}
+\end{table}
+
+\subsection{H2: persistence}
+
+The returns-only HMM had a mean log score \HTwoLS{} higher per day than the GMM (95\% CI \HTwoLSlo{} to
+\HTwoLShi, $p\HTwoLSp$; Figure~\ref{fig:logscore}). It produced \HTwoShortHMM{} spells shorter than five
+days per year, against \HTwoShortGMM{} for the GMM and \HTwoShortKM{} for K-Means. H2 is
+\textbf{\HTwoVerdict}.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.6\textwidth]{fig_logscore.pdf}
+\caption{Cumulative difference in one-step predictive log score, returns-only HMM minus GMM, test period.}
+\label{fig:logscore}
+\end{figure}
+
+\subsection{H3: forecasting entry into the high-volatility regime}
+
+The test period contained \NAtRisk{} days at risk ($H_t=0$ with VIX available), of which \NEvents{}
+(\EventRate) were followed by an entry within five days. These events came from only \NEntries{} separate
+entries into the high-volatility regime, which sets the effective sample size for H3. \NVixDroppedTest{}
+test days were dropped because VIX was missing, and \NFallback{} blocks had fewer than 10 positive training
+days and predicted the base rate. Table~\ref{tab:forecast} and Figures~\ref{fig:entryprob}
+and~\ref{fig:prrel} report forecast performance.
+
+Adding India VIX and turnover changed the Brier score by \HThreeLogitDiff{} for logistic regression
+(95\% CI \HThreeLogitlo{} to \HThreeLogithi, $p\HThreeLogitp$, Holm $p\HThreeLogitpHolm$) and by
+\HThreeXGBDiff{} for XGBoost (95\% CI \HThreeXGBlo{} to \HThreeXGBhi, $p\HThreeXGBp$, Holm
+$p\HThreeXGBpHolm$), using \HThreeLags{} Newey--West lags. A negative value means that $\mathcal{F}_1$ had
+the lower (better) Brier score. Neither learner improved significantly, so H3 is \textbf{\HThreeVerdict}.
+
+The learners did rank days better than the benchmarks. PR-AUC was \PRAUCLogitFZero{} and \PRAUCLogitFOne{}
+for logistic regression on $\mathcal{F}_0$ and $\mathcal{F}_1$, and \PRAUCXgbFZero{} and \PRAUCXgbFOne{} for
+XGBoost, against \PRAUCBase{} for the event rate and \PRAUCHmmImplied{} for the HMM-implied probability.
+Their probability forecasts were only slightly better than the event rate: the best Brier skill score was
+\BSSLogitFZero{} (logistic regression, $\mathcal{F}_0$). The HMM-implied probability had the lowest
+false-alarm rate (\FARHmmImplied) and warned of \WarnedHmmImplied{} of the \NEntries{} entries, with a mean
+lead time of \LeadHmmImplied{} days. In the XGBoost model on $\mathcal{F}_1$, \TopGainFeature{} had the
+largest average share of total gain (\TopGainShare), followed by \SecondGainFeature{} (\SecondGainShare;
+Figure~\ref{fig:importance}). The indicator was therefore used heavily by the model, but this did not
+translate into a significantly better Brier score.
+
+\begin{table}[ht]
+\centering
+\caption{Forecast performance for entry into the high-volatility regime within $h=5$ days, pooled over the
+test period. BSS: Brier skill score against the training event rate; FAR: false-alarm rate. Brackets give
+95\% moving-block bootstrap intervals.}\label{tab:forecast}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\input{tables/tab_forecast.tex}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{fig_entryprob.pdf}
+\caption{Predicted probability of entry into the high-volatility regime within five days, with actual
+entries marked by vertical lines.}\label{fig:entryprob}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{fig_pr_rel.pdf}
+\caption{Precision--recall curves (left) and reliability diagram (right), test period. The reliability
+diagram uses ten equal-width bins and omits bins with fewer than \MinBinCount{} days.}\label{fig:prrel}
+\end{figure}
+
+\subsection{Robustness}
+
+Table~\ref{tab:robust} summarises whether each verdict holds under the checks of
+Section~\ref{sec:robust}; Table~\ref{tab:robustfull} in the appendix gives the underlying estimates. The H1
+verdict matched the primary result in \RobHOneSame{} of \RobHOneTotal{} checks, the H2 verdict in
+\RobHTwoSame{} of \RobHTwoTotal, and the H3 verdict in \RobHThreeSame{} of \RobHThreeTotal.
+H1 differed only for the \RobHOneDiff, a single year in which the variance-ratio interval was wide. H2
+differed for the \RobHTwoDiff. H3, which was not supported in the primary specification, was supported for
+the \RobHThreeDiff. For the expanding window, the Giacomini--White test is not valid, and block-bootstrap
+intervals were used instead. Under Student-$t$ states, the MSR was replaced by a Student-$t$ HMM on returns
+(the MSR with $\phi=0$), because the MSR implementation used here supports only Gaussian errors. In the
+two single-year subperiods, some bootstrap replications contained too few distinct high-volatility days to
+define a variance ratio; these replications were dropped.
+
+\begin{table}[ht]
+\centering
+\caption{Robustness summary: whether each hypothesis is supported under each check.}\label{tab:robust}
+\small
+\input{tables/tab_robustness.tex}
+\end{table}
+
+\section{Discussion}\label{sec:discussion}
+
+The two stages answer different questions. Stage~1 asks whether a regime description fits the data in real
+time; Stage~2 asks whether the next entry into the high-volatility regime can be anticipated.
+
+\paragraph{Regimes.} The NIFTY~50 return series was clearly better described by more than one regime: the
+one-regime model was rejected, and next-day returns after days labelled high-volatility were far more
+variable than after days labelled low-volatility. This held in \RobHOneSame{} of the \RobHOneTotal{}
+robustness checks; the exception was the \RobHOneDiff. The comparison with GARCH(1,1)-$t$ qualifies this result. \MSRGarchWinner{} gave the higher
+predictive log score, although the difference was \MSRGarchSig. Out of sample, then, the discrete regimes
+did not describe next-day returns better than a model in which volatility changes continuously. The regimes
+are best read as a discrete summary of continuous volatility dynamics, useful for description and for
+defining events, rather than as evidence that volatility jumps between a few fixed levels.
+
+\paragraph{Persistence.} Allowing the state to depend on the previous state improved the one-step predictive
+density of the returns-only model and removed most of the short, flickering spells produced by the GMM and
+K-Means. In the primary specification this supports the use of Markov models for real-time regime labels.
+The advantage was not stable across specifications, however: H2 was not supported for the \RobHTwoDiff.
+The persistence gain should therefore be seen as dependent on the number of regimes and on the amount of
+estimation data, not as a general property of Markov models.
+
+\paragraph{Forecasting.} Adding India VIX and turnover to price-based features did not significantly lower
+the Brier score of either learner. This result should be read with the size of the evidence in mind. The
+test rests on \NEntries{} separate entries into the high-volatility regime over seven years. The test period
+contains \NAtRisk{} days at risk, but consecutive days before the same entry carry largely the same
+information, so the effective number of independent events is close to the number of entries. The absence
+of a significant improvement is therefore not evidence that none exists. The robustness checks point the
+same way: H3 was supported under \RobHThreeNDiff{} of the \RobHThreeTotal{} alternative specifications (the
+\RobHThreeDiff). The primary verdict remains that H3 is \HThreeVerdict, and the alternative results are not
+treated as support for it. They show that the conclusion on H3 is sensitive to how regimes and events are
+defined. More broadly, all learners ranked days better than the benchmarks, but their probability forecasts
+were only slightly better than the training event rate, so the practical value of these signals over
+2019--2025 was limited.
+
+\section{Contributions}\label{sec:contrib}
+
+The study makes three contributions that its results support. First, it shows, using filtered
+probabilities only, that real-time regimes in the NIFTY~50 separate days with very different next-day
+volatility, and that a GARCH(1,1)-$t$ benchmark describes next-day returns at least as well. Second, by
+comparing Markov and static models with the same features and distributions, it isolates the effect of
+temporal dependence: in the primary specification, the Markov model gave better predictive densities and
+far fewer short spells, but this advantage depended on the specification. Third, its forecasting design
+counts only genuine entries into the high-volatility regime and purges overlapping labels. Under this
+design, India VIX and turnover did not significantly improve forecasts of entry, and the false-alarm rates,
+calibration and lead times show what such signals would have delivered in real time over 2019--2025.
+
+\section{Limitations}\label{sec:limits}
+
+First, regimes are latent, and their interpretation depends on the model and features chosen. The
+model-free target and the alternative specifications reduce this dependence but do not remove it.
+
+Second, the effective sample is smaller than it appears. Eleven years provide \NDays{} daily observations
+but only \NEntries{} separate entries into the high-volatility regime in the test period, and that number
+determines the statistical power of the test of H3.
+
+Third, first-order Markov models imply geometrically distributed regime durations \citep{bulla2006}, and
+constant transition probabilities within each window. Semi-Markov models and time-varying transition
+probabilities are natural extensions.
+
+Fourth, daily index data cannot capture intraday dynamics or differences across sectors, and turnover and
+India VIX may contain breaks caused by changes in market structure or calculation method.
+
+Finally, performance over 2019--2025 may not carry over to future conditions, and the study evaluates
+statistical rather than economic value. Trading costs and portfolio outcomes are outside its scope.
+
+\section{Conclusion}\label{sec:conclusion}
+
+This study tested whether the Indian equity market moves between identifiable regimes, whether the ordering
+of those regimes in time carries information, and whether transitions into high volatility can be
+anticipated. Using only information available on each prediction date, through filtered probabilities,
+rolling estimation and purged training labels, H1 was \HOneVerdict, H2 was \HTwoVerdict{} and H3 was
+\HThreeVerdict. The market did move between regimes with very different volatility (next-day variance ratio
+\HOneVR, 95\% CI \HOneVRlo{} to \HOneVRhi), although a GARCH(1,1)-$t$ model forecast next-day returns at
+least as well, so the regimes summarise continuous volatility rather than replace it. The Markov structure
+improved predictive log scores by \HTwoLS{} per day over a static mixture and reduced short spells, but this
+gain depended on the specification. India VIX and turnover did not significantly improve forecasts of entry
+into the high-volatility regime. That evidence rests on \NEntries{} entries and was sensitive to how
+regimes and events were defined, so it should be read with that limit in mind.
+
+\section*{Data and Code Availability}
+
+NIFTY~50 prices and turnover (\NiftyRows{} trading days, downloaded on \DownloadDateNifty) and India VIX
+(\VixRows{} trading days, downloaded on \DownloadDateVix) were obtained from the \NiftySource{} public
+historical data through the \texttt{nselib} Python package. NSE closing prices were cross-checked against
+Yahoo Finance: all \NYahooMatched{} dates present in both sources agreed within 0.1\%, and \NYahooMissing{}
+NSE dates had no Yahoo record. The code that downloads the data and produces every number, table and figure
+in this paper is available from the author; running \texttt{python run.py all} reproduces the results.
+
+\section*{Deviations from the design}
+
+The study followed its pre-specified design with two changes. First, the Student-$t$ robustness check could
+not use the Markov switching regression, because the implementation used (\texttt{statsmodels}) supports
+only Gaussian errors. That check therefore used a Student-$t$ HMM on returns, which is the switching model
+without the lagged-return term, and the one- against two-regime bootstrap test was repeated with Student-$t$
+states. Second, the data were requested from NSE one month at a time rather than one calendar year at a
+time, because longer requests returned truncated responses. This changed how the data were retrieved but not
+the data themselves.
+
+\appendix
+\section{Additional results}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{fig_transitions.pdf}
+\caption{Empirical transition matrices of the real-time regime labels, test period.}\label{fig:transitions}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.55\textwidth]{fig_importance.pdf}
+\caption{XGBoost ($\mathcal{F}_1$) feature importance: share of total gain, averaged over test blocks.}
+\label{fig:importance}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{fig_paths.pdf}
+\caption{Parameter paths across estimation windows: annualised regime volatilities of the HMM and MSR
+(left) and HMM staying probabilities (right).}\label{fig:paths}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\caption{Full robustness results. VR: next-day variance ratio of the MSR; $\Delta$LS: mean log score
+difference; $\Delta$BS: Brier($\mathcal{F}_1$) $-$ Brier($\mathcal{F}_0$), Holm-adjusted $p$ in
+parentheses.}\label{tab:robustfull}
+\scriptsize
+\input{tables/tab_robustness_full.tex}
+\end{table}
+
+\clearpage
+\begin{thebibliography}{99}
+\setlength{\itemsep}{2pt}\small
+
+\bibitem[Ahmad and Bandi(2011)]{ahmad2011}
+Ahmad, W., \& Bandi, K. (2011). Identifying regime shifts in Indian stock market: A Markov switching
+approach. \emph{MPRA Paper} No.~37174, University Library of Munich.
+
+\bibitem[Ang and Timmermann(2012)]{ang2012}
+Ang, A., \& Timmermann, A. (2012). Regime changes and financial markets. \emph{Annual Review of Financial
+Economics}, 4, 313--337.
+
+\bibitem[Badge(2025)]{badge2025}
+Badge, J. (2025). Capturing fat tails and regime shifts in Indian stock returns: Evidence from EGARCH and
+Hidden Markov Models. \emph{IAENG International Journal of Applied Mathematics}, 55(10), 3269--3278.
+
+\bibitem[Bollerslev(1987)]{bollerslev1987}
+Bollerslev, T. (1987). A conditionally heteroskedastic time series model for speculative prices and rates of
+return. \emph{Review of Economics and Statistics}, 69(3), 542--547.
+
+\bibitem[Brier(1950)]{brier1950}
+Brier, G. W. (1950). Verification of forecasts expressed in terms of probability. \emph{Monthly Weather
+Review}, 78(1), 1--3.
+
+\bibitem[Bulla and Bulla(2006)]{bulla2006}
+Bulla, J., \& Bulla, I. (2006). Stylized facts of financial time series and hidden semi-Markov models.
+\emph{Computational Statistics \& Data Analysis}, 51(4), 2192--2209.
+
+\bibitem[Chaudhuri and Kumar(2015)]{chaudhuri2015}
+Chaudhuri, K., \& Kumar, A. (2015). A Markov-switching model for Indian stock price and volume.
+\emph{Journal of Emerging Market Finance}, 14(3), 239--257.
+
+\bibitem[Chen and Guestrin(2016)]{chen2016}
+Chen, T., \& Guestrin, C. (2016). XGBoost: A scalable tree boosting system. In \emph{Proceedings of the 22nd
+ACM SIGKDD International Conference on Knowledge Discovery and Data Mining} (pp.~785--794).
+
+\bibitem[Cont(2001)]{cont2001}
+Cont, R. (2001). Empirical properties of asset returns: Stylized facts and statistical issues.
+\emph{Quantitative Finance}, 1(2), 223--236.
+
+\bibitem[Dempster et~al.(1977)]{dempster1977}
+Dempster, A. P., Laird, N. M., \& Rubin, D. B. (1977). Maximum likelihood from incomplete data via the EM
+algorithm. \emph{Journal of the Royal Statistical Society: Series B}, 39(1), 1--38.
+
+\bibitem[Diebold and Mariano(1995)]{diebold1995}
+Diebold, F. X., \& Mariano, R. S. (1995). Comparing predictive accuracy. \emph{Journal of Business \&
+Economic Statistics}, 13(3), 253--263.
+
+\bibitem[Friedman(2001)]{friedman2001}
+Friedman, J. H. (2001). Greedy function approximation: A gradient boosting machine. \emph{The Annals of
+Statistics}, 29(5), 1189--1232.
+
+\bibitem[Giacomini and White(2006)]{giacomini2006}
+Giacomini, R., \& White, H. (2006). Tests of conditional predictive ability. \emph{Econometrica}, 74(6),
+1545--1578.
+
+\bibitem[Gupta et~al.(2025)]{gupta2025}
+Gupta, R., Kapoor, S., Gupta, H., \& Natesan, S. (2025). A forest of opinions: A multi-model ensemble-HMM
+voting framework for market regime shift detection and trading. \emph{Data Science in Finance and
+Economics}, 5(4), 466--501.
+
+\bibitem[Hamilton(1989)]{hamilton1989}
+Hamilton, J. D. (1989). A new approach to the economic analysis of nonstationary time series and the
+business cycle. \emph{Econometrica}, 57(2), 357--384.
+
+\bibitem[Hansen(1992)]{hansen1992}
+Hansen, B. E. (1992). The likelihood ratio test under nonstandard conditions: Testing the Markov switching
+model of GNP. \emph{Journal of Applied Econometrics}, 7(S1), S61--S82.
+
+\bibitem[Hubert and Arabie(1985)]{hubert1985}
+Hubert, L., \& Arabie, P. (1985). Comparing partitions. \emph{Journal of Classification}, 2(1), 193--218.
+
+\bibitem[Kim(1994)]{kim1994}
+Kim, C.-J. (1994). Dynamic linear models with Markov-switching. \emph{Journal of Econometrics}, 60(1--2),
+1--22.
+
+\bibitem[Kumar(2012)]{kumar2012}
+Kumar, S. S. S. (2012). A first look at the properties of India's volatility index. \emph{International
+Journal of Emerging Markets}, 7(2), 160--176.
+
+\bibitem[K{\"u}nsch(1989)]{kunsch1989}
+K{\"u}nsch, H. R. (1989). The jackknife and the bootstrap for general stationary observations. \emph{The
+Annals of Statistics}, 17(3), 1217--1241.
+
+\bibitem[L{\'o}pez de Prado(2018)]{lopezdeprado2018}
+L{\'o}pez de Prado, M. (2018). \emph{Advances in Financial Machine Learning}. Hoboken, NJ: Wiley.
+
+\bibitem[MacQueen(1967)]{macqueen1967}
+MacQueen, J. (1967). Some methods for classification and analysis of multivariate observations. In
+\emph{Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability} (Vol.~1,
+pp.~281--297). Berkeley: University of California Press.
+
+\bibitem[McLachlan(1987)]{mclachlan1987}
+McLachlan, G. J. (1987). On bootstrapping the likelihood ratio test statistic for the number of components
+in a normal mixture. \emph{Journal of the Royal Statistical Society: Series C}, 36(3), 318--324.
+
+\bibitem[Naik and Mohan(2021)]{naik2021}
+Naik, N., \& Mohan, B. R. (2021). Stock price volatility estimation using regime switching technique:
+Empirical study on the Indian stock market. \emph{Mathematics}, 9(14), 1595.
+
+\bibitem[Nystrup et~al.(2020)]{nystrup2020}
+Nystrup, P., Lindstr{\"o}m, E., \& Madsen, H. (2020). Learning hidden Markov models with persistent states
+by penalizing jumps. \emph{Expert Systems with Applications}, 150, 113307.
+
+\bibitem[Rabiner(1989)]{rabiner1989}
+Rabiner, L. R. (1989). A tutorial on hidden Markov models and selected applications in speech recognition.
+\emph{Proceedings of the IEEE}, 77(2), 257--286.
+
+\bibitem[Ryd{\'e}n et~al.(1998)]{ryden1998}
+Ryd{\'e}n, T., Ter{\"a}svirta, T., \& {\AA}sbrink, S. (1998). Stylized facts of daily return series and the
+hidden Markov model. \emph{Journal of Applied Econometrics}, 13(3), 217--244.
+
+\bibitem[Saito and Rehmsmeier(2015)]{saito2015}
+Saito, T., \& Rehmsmeier, M. (2015). The precision-recall plot is more informative than the ROC plot when
+evaluating binary classifiers on imbalanced datasets. \emph{PLoS ONE}, 10(3), e0118432.
+
+\bibitem[Shaikh and Padhi(2014)]{shaikh2014}
+Shaikh, I., \& Padhi, P. (2014). The forecasting performance of implied volatility index: Evidence from
+India VIX. \emph{Economic Change and Restructuring}, 47(4), 251--274.
+
+\bibitem[Shu et~al.(2025)]{shu2025}
+Shu, Y., Yu, C., \& Mulvey, J. M. (2025). Dynamic asset allocation with asset-specific regime forecasts.
+\emph{Annals of Operations Research}, 346(1), 285--318.
+
+\end{thebibliography}
+
+\end{document}

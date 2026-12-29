@@ -1,0 +1,181 @@
+{
+  "rows_per_year": {
+    "2014": 80,
+    "2015": 248,
+    "2016": 247,
+    "2017": 248,
+    "2018": 246,
+    "2019": 245,
+    "2020": 252,
+    "2021": 248,
+    "2022": 248,
+    "2023": 246,
+    "2024": 248,
+    "2025": 249
+  },
+  "vix_rows_per_year": {
+    "2014": 80,
+    "2015": 248,
+    "2016": 247,
+    "2017": 248,
+    "2018": 246,
+    "2019": 245,
+    "2020": 252,
+    "2021": 248,
+    "2022": 248,
+    "2023": 246,
+    "2024": 248,
+    "2025": 249
+  },
+  "yahoo_crosscheck": {
+    "matched_days": 2787,
+    "nse_days_missing_in_yahoo": 18,
+    "days_differing_gt_tol": [],
+    "yahoo_days_missing_in_nse": []
+  },
+  "large_moves": [
+    {
+      "date": "2020-03-12",
+      "move": -0.08301939111145107,
+      "close": 9590.15,
+      "yahoo_confirms": true
+    },
+    {
+      "date": "2020-03-16",
+      "move": -0.07612102217936367,
+      "close": 9197.4,
+      "yahoo_confirms": true
+    },
+    {
+      "date": "2020-03-23",
+      "move": -0.12980464127060365,
+      "close": 7610.25,
+      "yahoo_confirms": true
+    },
+    {
+      "date": "2020-04-07",
+      "move": 0.08763205423192066,
+      "close": 8792.2,
+      "yahoo_confirms": true
+    }
+  ],
+  "special_sessions": [
+    {
+      "date": "2015-02-28",
+      "weekday": "Saturday",
+      "turnover": 10064.41
+    },
+    {
+      "date": "2016-10-30",
+      "weekday": "Sunday",
+      "turnover": 805.89
+    },
+    {
+      "date": "2019-10-27",
+      "weekday": "Sunday",
+      "turnover": 3548.21
+    },
+    {
+      "date": "2020-02-01",
+      "weekday": "Saturday",
+      "turnover": 20598.12
+    },
+    {
+      "date": "2020-11-14",
+      "weekday": "Saturday",
+      "turnover": 5189.38
+    },
+    {
+      "date": "2023-11-12",
+      "weekday": "Sunday",
+      "turnover": 2482.27
+    },
+    {
+      "date": "2024-01-20",
+      "weekday": "Saturday",
+      "turnover": 13917.46
+    },
+    {
+      "date": "2024-05-18",
+      "weekday": "Saturday",
+      "turnover": 1572.77
+    },
+    {
+      "date": "2025-02-01",
+      "weekday": "Saturday",
+      "turnover": 25741.04
+    }
+  ],
+  "low_turnover_sessions": [
+    {
+      "date": "2014-10-23",
+      "weekday": "Thursday",
+      "turnover": 915.37
+    },
+    {
+      "date": "2015-11-11",
+      "weekday": "Wednesday",
+      "turnover": 1123.44
+    },
+    {
+      "date": "2017-07-10",
+      "weekday": "Monday",
+      "turnover": 1920.78
+    },
+    {
+      "date": "2017-10-19",
+      "weekday": "Thursday",
+      "turnover": 1685.16
+    },
+    {
+      "date": "2018-11-07",
+      "weekday": "Wednesday",
+      "turnover": 1534.08
+    },
+    {
+      "date": "2021-11-04",
+      "weekday": "Thursday",
+      "turnover": 3637.06
+    },
+    {
+      "date": "2022-10-24",
+      "weekday": "Monday",
+      "turnover": 3772.49
+    },
+    {
+      "date": "2024-11-01",
+      "weekday": "Friday",
+      "turnover": 3348.45
+    },
+    {
+      "date": "2025-10-21",
+      "weekday": "Tuesday",
+      "turnover": 3831.1
+    }
+  ],
+  "vix_missing_on_trading_days": [],
+  "vix_days_not_in_nifty": [],
+  "sources": {
+    "nifty": "NSE (nselib.capital_market.index_data)",
+    "vix": "NSE (nselib.capital_market.india_vix_data)"
+  },
+  "download_dates": {
+    "nifty": "2026-12-26",
+    "vix": "2026-12-27"
+  },
+  "download_date": "2026-12-27",
+  "rows": {
+    "nifty": 2805,
+    "vix": 2805
+  },
+  "range": {
+    "nifty": [
+      "2014-09-01",
+      "2025-12-31"
+    ],
+    "vix": [
+      "2014-09-01",
+      "2025-12-31"
+    ]
+  }
+}
